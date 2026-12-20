@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+models/
+owner.npy
+photos/
+config.json
+web.log
+tls/
+owner.tmp
+*.npy
+*.log
+.env

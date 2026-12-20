@@ -1,0 +1,7 @@
+{
+  "threshold": 0.5,
+  "enter_seconds": 2.0,
+  "leave_seconds": 5.0,
+  "on_present": [],
+  "on_absent": []
+}
