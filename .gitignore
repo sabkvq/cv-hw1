@@ -7,5 +7,5 @@ seminar/
 .venv/
 .ipynb_checkpoints/
 *.csv
-progress1.log
 owner-presence/models
+__pycache__/

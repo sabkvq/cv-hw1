@@ -1,24 +1,271 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Свой / чужой</title>
-<style>body{font:16px system-ui;background:#101827;color:#e7eefb;max-width:900px;margin:32px auto;padding:0 18px}button,input{font:inherit;padding:10px;margin:6px;border-radius:8px}button{cursor:pointer;background:#85d5b4;border:0}section{background:#1b2940;padding:18px;border-radius:14px;margin:16px 0}video{display:none}canvas{width:100%;border-radius:12px;background:#080f1b}#status{white-space:pre-wrap}label{display:block}small{color:#afc3dc}</style>
-<h1>Свой / чужой</h1><p>YuNet находит лица в кадре, а SFace сравнивает их с образцами владельца. Через 2 секунды совпадения система отмечает присутствие, через 5 секунд без совпадений — уход.</p>
-<p><a style="color:#85d5b4" href="https://github.com/sabkvq/cv-hw1" target="_blank" rel="noopener noreferrer">Репозиторий на GitHub ↗</a>{% if archive %} · <a style="color:#85d5b4" href="source.zip">Скачать код распознавания (.zip)</a>{% endif %}</p>
-<p>Демо доступно по коду. Камера включается только с вашего разрешения. Кадры обрабатываются на сервере.</p>
-{% if not authenticated %}<section><form method="post" action="login"><label>Код доступа <input type="password" name="token" required autocomplete="current-password"></label><button>Войти</button></form></section>{% else %}
-<section><strong>1. Подключите камеру</strong><p>Разрешите доступ. Снимки регистрации сохраняются на сервере, тестовые кадры — только в памяти. Сторонним сервисам не передаются.</p><button id="start">Включить камеру</button><button id="stop">Остановить</button><p id="status" role="status">Камера выключена</p><video autoplay muted playsinline></video><canvas width="640" height="480"></canvas></section>
-<section><strong>2. Соберите свои фото</strong><p>Сделайте 5–15 снимков при разном освещении и с небольшими поворотами головы. В кадре только вы.</p><button id="capture">Сохранить снимок</button><button id="enroll">Зарегистрировать владельца</button><p id="saved">Снимков за этот сеанс: 0</p><small>Регистрация заменит текущую базу владельца, используя все фото в папке photos.</small></section>
-<section><strong>3. Проверьте распознавание</strong><label>Порог сходства <input id="threshold" type="number" min="0" max="1" step="0.01" value="0.50"></label><button id="test">Начать тест</button><p id="result">Тест не запущен</p><small>Зелёный — владелец, красный — неизвестный. События после 2 с присутствия / 5 с отсутствия. Веб-режим не запускает скрипты. Это не защита от фотографии.</small></section>
-<script>
-const csrf={{ csrf|tojson }}, video=document.querySelector('video'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d'), status=document.querySelector('#status');
-let stream=null, testing=false, busy=false, saved=0, generation=0;
-function stop(){generation++;testing=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;status.textContent='Камера выключена';document.querySelector('#result').textContent='Тест остановлен';}
-async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'X-Presence-CSRF':csrf,'Content-Type':'image/jpeg'},body});const j=await r.json().catch(()=>({error:'Ошибка доступа или сервера: '+r.status}));if(!r.ok)throw Error(j.error||'Ошибка запроса');return j;}
-function draw(){if(stream&&video.readyState>=2){canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.drawImage(video,0,0);} }
-async function send(mode){if(!stream||video.readyState<2)throw Error('Сначала включите камеру');draw();const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.85));return api('api/frame?mode='+mode+'&threshold='+encodeURIComponent(document.querySelector('#threshold').value),blob);}
-document.querySelector('#start').onclick=async()=>{try{stop();if(!navigator.mediaDevices?.getUserMedia)throw Error('Для камеры нужен HTTPS или localhost. Используйте SSH-туннель и http://localhost:8765');stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:false});video.srcObject=stream;await video.play();draw();status.textContent='Камера включена';}catch(e){status.textContent=e.message;}};
-document.querySelector('#stop').onclick=stop;
-document.querySelector('#capture').onclick=async()=>{if(busy)return;busy=true;try{const j=await send('capture');saved++;document.querySelector('#saved').textContent=`Сохранено за сеанс: ${saved}; всего на сервере: ${j.count}`;status.textContent='Снимок сохранён';}catch(e){status.textContent=e.message;}finally{busy=false;}};
-document.querySelector('#enroll').onclick=async()=>{if(busy)return;busy=true;try{await api('api/enroll');status.textContent='Владелец зарегистрирован. Можно начать тест.';}catch(e){status.textContent=e.message;}finally{busy=false;}};
-document.querySelector('#test').onclick=()=>{if(!stream){status.textContent='Сначала включите камеру';return;}testing=!testing;document.querySelector('#result').textContent=testing?'Тест запущен':'Тест приостановлен';};
-setInterval(async()=>{if(!stream||busy)return;if(!testing){draw();return;}busy=true;const g=generation;try{const j=await send('test');if(g!==generation)return;for(const f of j.faces){const [x,y,w,h]=f.box;ctx.strokeStyle=f.owner?'#63f5a5':'#ff6f7f';ctx.lineWidth=3;ctx.strokeRect(x,y,w,h);ctx.fillStyle=ctx.strokeStyle;ctx.font='18px system-ui';ctx.fillText((f.owner?'Свой':'Чужой')+' '+(f.score===null?'':f.score.toFixed(2)),x,Math.max(20,y-8));}const labels={unknown:'ожидание подтверждения',present:'владелец присутствует',absent:'владелец отсутствует'};const best=Math.max(...j.faces.map(f=>f.score??-1));document.querySelector('#result').textContent=j.enrolled?`Состояние: ${labels[j.state]}; лиц: ${j.faces.length}\nСравнение: ${j.faces.some(f=>f.owner)?'владелец узнан':'владелец не узнан'}; сходство: ${best<0?'—':best.toFixed(2)}; порог: ${document.querySelector('#threshold').value}\n${j.pending_seconds>0?'Подтверждение: ещё '+j.pending_seconds+' с':''}${j.stream_reset?' Поток был прерван — таймер сброшен.':''}`:'Сначала зарегистрируйте владельца';if(j.event)status.textContent='Событие: '+j.event;}catch(e){testing=false;status.textContent=e.message;}finally{busy=false;}},350);
-window.addEventListener('pagehide',stop);
-</script>{% endif %}</html>
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Свой / чужой</title>
+  <style>
+    body {
+      font: 16px system-ui;
+      background: #101827;
+      color: #e7eefb;
+      max-width: 900px;
+      margin: 32px auto;
+      padding: 0 18px;
+    }
+    button,
+    input {
+      font: inherit;
+      padding: 10px;
+      margin: 6px;
+      border-radius: 8px;
+    }
+    button {
+      cursor: pointer;
+      background: #85d5b4;
+      border: 0;
+    }
+    section {
+      background: #1b2940;
+      padding: 18px;
+      border-radius: 14px;
+      margin: 16px 0;
+    }
+    video {
+      display: none;
+    }
+    canvas {
+      width: 100%;
+      border-radius: 12px;
+      background: #080f1b;
+    }
+    #status {
+      white-space: pre-wrap;
+    }
+    label {
+      display: block;
+    }
+    small {
+      color: #afc3dc;
+    }
+  </style>
+  <h1>Свой / чужой</h1>
+  <p>
+    YuNet находит лица в кадре, а SFace сравнивает их с образцами владельца. Через 2 секунды
+    совпадения система отмечает присутствие, через 5 секунд без совпадений — уход.
+  </p>
+  <p>
+    <a
+      style="color: #85d5b4"
+      href="https://github.com/sabkvq/cv-hw1"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Репозиторий на GitHub ↗
+    </a>
+    {% if archive %}
+    ·
+    <a style="color: #85d5b4" href="source.zip">Скачать код распознавания (.zip)</a>
+    {% endif %}
+  </p>
+  <p>
+    Демо доступно по коду. Камера включается только с вашего разрешения. Кадры обрабатываются на
+    сервере.
+  </p>
+  {% if not authenticated %}
+  <section>
+    <form method="post" action="login">
+      <label>
+        Код доступа
+        <input type="password" name="token" required autocomplete="current-password" />
+      </label>
+      <button>Войти</button>
+    </form>
+  </section>
+  {% else %}
+  <section>
+    <strong>1. Подключите камеру</strong>
+    <p>
+      Разрешите доступ. Снимки регистрации сохраняются на сервере, тестовые кадры — только в памяти.
+      Сторонним сервисам не передаются.
+    </p>
+    <button id="start">Включить камеру</button>
+    <button id="stop">Остановить</button>
+    <p id="status" role="status">Камера выключена</p>
+    <video autoplay muted playsinline></video>
+    <canvas width="640" height="480"></canvas>
+  </section>
+  <section>
+    <strong>2. Соберите свои фото</strong>
+    <p>
+      Сделайте 5–15 снимков при разном освещении и с небольшими поворотами головы. В кадре только
+      вы.
+    </p>
+    <button id="capture">Сохранить снимок</button>
+    <button id="enroll">Зарегистрировать владельца</button>
+    <p id="saved">Снимков за этот сеанс: 0</p>
+    <small>Регистрация заменит текущую базу владельца, используя все фото в папке photos.</small>
+  </section>
+  <section>
+    <strong>3. Проверьте распознавание</strong>
+    <label>
+      Порог сходства
+      <input id="threshold" type="number" min="0" max="1" step="0.01" value="0.50" />
+    </label>
+    <button id="test">Начать тест</button>
+    <p id="result">Тест не запущен</p>
+    <small>
+      Зелёный — владелец, красный — неизвестный. События после 2 с присутствия / 5 с отсутствия.
+      Веб-режим не запускает скрипты. Это не защита от фотографии.
+    </small>
+  </section>
+  <script>
+    const csrf = {{ csrf|tojson }},
+      video = document.querySelector("video"),
+      canvas = document.querySelector("canvas"),
+      ctx = canvas.getContext("2d"),
+      status = document.querySelector("#status");
+    let stream = null,
+      testing = false,
+      busy = false,
+      saved = 0,
+      generation = 0;
+    function stop() {
+      generation++;
+      testing = false;
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+      status.textContent = "Камера выключена";
+      document.querySelector("#result").textContent = "Тест остановлен";
+    }
+    async function api(path, body) {
+      const r = await fetch(path, {
+        method: "POST",
+        headers: { "X-Presence-CSRF": csrf, "Content-Type": "image/jpeg" },
+        body,
+      });
+      const j = await r.json().catch(() => ({ error: "Ошибка доступа или сервера: " + r.status }));
+      if (!r.ok) throw Error(j.error || "Ошибка запроса");
+      return j;
+    }
+    function draw() {
+      if (stream && video.readyState >= 2) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0);
+      }
+    }
+    async function send(mode) {
+      if (!stream || video.readyState < 2) throw Error("Сначала включите камеру");
+      draw();
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+      return api(
+        "api/frame?mode=" +
+          mode +
+          "&threshold=" +
+          encodeURIComponent(document.querySelector("#threshold").value),
+        blob,
+      );
+    }
+    document.querySelector("#start").onclick = async () => {
+      try {
+        stop();
+        if (!navigator.mediaDevices?.getUserMedia)
+          throw Error(
+            "Для камеры нужен HTTPS или localhost. Используйте SSH-туннель и http://localhost:8765",
+          );
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        video.srcObject = stream;
+        await video.play();
+        draw();
+        status.textContent = "Камера включена";
+      } catch (e) {
+        status.textContent = e.message;
+      }
+    };
+    document.querySelector("#stop").onclick = stop;
+    document.querySelector("#capture").onclick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const j = await send("capture");
+        saved++;
+        document.querySelector("#saved").textContent =
+          `Сохранено за сеанс: ${saved}; всего на сервере: ${j.count}`;
+        status.textContent = "Снимок сохранён";
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+      }
+    };
+    document.querySelector("#enroll").onclick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await api("api/enroll");
+        status.textContent = "Владелец зарегистрирован. Можно начать тест.";
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+      }
+    };
+    document.querySelector("#test").onclick = () => {
+      if (!stream) {
+        status.textContent = "Сначала включите камеру";
+        return;
+      }
+      testing = !testing;
+      document.querySelector("#result").textContent = testing
+        ? "Тест запущен"
+        : "Тест приостановлен";
+    };
+    setInterval(async () => {
+      if (!stream || busy) return;
+      if (!testing) {
+        draw();
+        return;
+      }
+      busy = true;
+      const g = generation;
+      try {
+        const j = await send("test");
+        if (g !== generation) return;
+        for (const f of j.faces) {
+          const [x, y, w, h] = f.box;
+          ctx.strokeStyle = f.owner ? "#63f5a5" : "#ff6f7f";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(x, y, w, h);
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.font = "18px system-ui";
+          ctx.fillText(
+            (f.owner ? "Свой" : "Чужой") + " " + (f.score === null ? "" : f.score.toFixed(2)),
+            x,
+            Math.max(20, y - 8),
+          );
+        }
+        const labels = {
+          unknown: "ожидание подтверждения",
+          present: "владелец присутствует",
+          absent: "владелец отсутствует",
+        };
+        const best = Math.max(...j.faces.map((f) => f.score ?? -1));
+        document.querySelector("#result").textContent = j.enrolled
+          ? `Состояние: ${labels[j.state]}; лиц: ${j.faces.length}\nСравнение: ${j.faces.some((f) => f.owner) ? "владелец узнан" : "владелец не узнан"}; сходство: ${best < 0 ? "—" : best.toFixed(2)}; порог: ${document.querySelector("#threshold").value}\n${j.pending_seconds > 0 ? "Подтверждение: ещё " + j.pending_seconds + " с" : ""}${j.stream_reset ? " Поток был прерван — таймер сброшен." : ""}`
+          : "Сначала зарегистрируйте владельца";
+        if (j.event) status.textContent = "Событие: " + j.event;
+      } catch (e) {
+        testing = false;
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+      }
+    }, 350);
+    window.addEventListener("pagehide", stop);
+  </script>
+  {% endif %}
+</html>

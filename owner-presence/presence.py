@@ -1,12 +1,13 @@
 """Local owner recognition. Camera frames are never stored or uploaded."""
+
 import argparse
 import json
 import logging
 import os
-from pathlib import Path
 import subprocess
 import time
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 MODELS = {
@@ -17,6 +18,7 @@ MODELS = {
 
 class Presence:
     """Debounced transitions; startup is unknown, not implicitly absent."""
+
     def __init__(self, enter=2.0, leave=5.0):
         self.enter, self.leave = enter, leave
         self.state = None
@@ -55,6 +57,7 @@ class Recognizer:
     def __init__(self):
         import cv2
         import numpy as np
+
         self.cv, self.np = cv2, np
         cv2.setNumThreads(2)
         paths = [ROOT / "models" / Path(v).name for v in MODELS.values()]
@@ -102,8 +105,7 @@ def enroll(folder):
 
 
 def config(path):
-    result = dict(threshold=0.5, enter_seconds=2.0, leave_seconds=5.0,
-                  on_present=[], on_absent=[])
+    result = dict(threshold=0.5, enter_seconds=2.0, leave_seconds=5.0, on_present=[], on_absent=[])
     if path:
         result.update(json.loads(path.read_text()))
     for key in ("enter_seconds", "leave_seconds"):
@@ -121,8 +123,12 @@ def run(args):
     cfg = config(args.config)
     engine = Recognizer()
     templates = engine.np.load(ROOT / "owner.npy", allow_pickle=False)
-    if (templates.ndim != 2 or templates.shape[0] == 0 or templates.shape[1] != 128
-            or not engine.np.isfinite(templates).all()):
+    if (
+        templates.ndim != 2
+        or templates.shape[0] == 0
+        or templates.shape[1] != 128
+        or not engine.np.isfinite(templates).all()
+    ):
         raise ValueError("Invalid owner.npy; enroll again")
     state = Presence(cfg["enter_seconds"], cfg["leave_seconds"])
     camera = engine.cv.VideoCapture(args.camera)
@@ -143,9 +149,16 @@ def run(args):
                 if args.preview:
                     x, y, w, h = map(int, face[:4])
                     color = (0, 220, 0) if owner else (0, 0, 220)
-                    engine.cv.rectangle(frame, (x, y), (x+w, y+h), color, 2)
-                    engine.cv.putText(frame, f'{"owner" if owner else "unknown"} {score:.2f}',
-                                      (x, max(20, y-8)), 0, 0.6, color, 2)
+                    engine.cv.rectangle(frame, (x, y), (x + w, y + h), color, 2)
+                    engine.cv.putText(
+                        frame,
+                        f"{'owner' if owner else 'unknown'} {score:.2f}",
+                        (x, max(20, y - 8)),
+                        0,
+                        0.6,
+                        color,
+                        2,
+                    )
             event = state.update(seen, time.monotonic())
             pending = [p for p in pending if p.poll() is None]
             if event:
@@ -154,16 +167,23 @@ def run(args):
                 if command and args.execute:
                     env = {**os.environ, "OWNER_PRESENCE": event}
                     try:
-                        pending.append(subprocess.Popen(command, shell=False, env=env,
-                                                        cwd=ROOT, stdin=subprocess.DEVNULL,
-                                                        stdout=subprocess.DEVNULL))
+                        pending.append(
+                            subprocess.Popen(
+                                command,
+                                shell=False,
+                                env=env,
+                                cwd=ROOT,
+                                stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                            )
+                        )
                     except OSError:
                         logging.exception("Hook failed to start")
                 elif command:
                     logging.info("Dry run hook: %r", command)
             if args.preview:
                 engine.cv.imshow("Owner presence (Q to quit)", frame)
-                if engine.cv.waitKey(1) & 0xff in (ord("q"), 27):
+                if engine.cv.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
             time.sleep(0.1)
     finally:
