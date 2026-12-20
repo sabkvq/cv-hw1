@@ -10,3 +10,4 @@ owner.tmp
 *.npy
 *.log
 .env
+source.zip

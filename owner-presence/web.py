@@ -10,6 +10,8 @@ from flask import Flask, abort, jsonify, render_template, request, session
 from presence import ROOT, Recognizer, Presence
 
 app = Flask(__name__)
+if os.environ.get("PRESENCE_HTTPS"):
+    app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_PATH="/face/", SESSION_COOKIE_NAME="cv_presence")
 app.secret_key = secrets.token_bytes(32)
 app.config.update(MAX_CONTENT_LENGTH=2 * 1024 * 1024,
                   SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Strict')
@@ -68,13 +70,21 @@ def headers(response):
 
 @app.get('/')
 def index():
-    return render_template('index.html', authenticated=session.get('authenticated', False),
+    return render_template('index.html', archive=(ROOT / 'source.zip').is_file(), authenticated=session.get('authenticated', False),
                            csrf=session.get('csrf', ''))
+
+
+@app.get('/source.zip')
+def source():
+    from flask import send_file
+    if not (ROOT / 'source.zip').is_file():
+        abort(404)
+    return send_file(ROOT / 'source.zip', as_attachment=True, download_name='owner-presence.zip')
 
 
 @app.post('/login')
 def login():
-    if not secrets.compare_digest(request.form.get('token', ''), TOKEN):
+    if not secrets.compare_digest(request.form.get('token', '').encode(), TOKEN.encode()):
         abort(403)
     session.clear()
     session.update(authenticated=True, csrf=secrets.token_urlsafe(24), client=secrets.token_hex(16))
