@@ -1,0 +1,11 @@
+data/
+craters/
+runs/
+seminar/
+*.pt
+*.pth
+.venv/
+.ipynb_checkpoints/
+*.csv
+progress1.log
+owner-presence/models
